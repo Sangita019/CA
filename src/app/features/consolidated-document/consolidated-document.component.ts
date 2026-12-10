@@ -3,6 +3,8 @@ import {
   Component,
   DestroyRef,
   computed,
+  effect,
+  untracked,
   inject,
   input,
   output,
@@ -35,6 +37,9 @@ import { DocumentStatusChipComponent } from './components/document-status-chip/d
 import { CreditExposureCheckComponent } from './components/credit-exposure-check/credit-exposure-check.component';
 import { ADDITIONAL_DOCUMENT_OPTIONS } from './models/additional-document.models';
 import { AdditionalDocumentTabsStorage } from './services/additional-document-tabs.storage';
+
+import { ConsolidatedLiveContext, LiveCategory } from './models/consolidated-tab-state.model';
+import { ConsolidatedTabLoaderService } from './services/consolidated-tab-loader.service';
 
 const DEFAULT_TABS: readonly ConsolidatedDocumentTab[] = [
   {
@@ -83,12 +88,25 @@ const DEFAULT_TABS: readonly ConsolidatedDocumentTab[] = [
     DocumentStatusChipComponent,
     CreditExposureCheckComponent
   ],
+  providers: [ConsolidatedTabLoaderService],
   templateUrl: './consolidated-document.component.html',
   styleUrl: './consolidated-document.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class ConsolidatedDocumentComponent {
   readonly tabs = input<readonly ConsolidatedDocumentTab[]>(DEFAULT_TABS);
+  readonly liveContext = input<ConsolidatedLiveContext | null>(null);
+  private readonly loader = inject(ConsolidatedTabLoaderService);
+  readonly liveCategories = signal<readonly LiveCategory[]>([]);
+  readonly liveDocuments = signal<ConsolidatedDocumentOption[]>([]);
+  readonly liveTabsLoading = signal(false);
+  readonly liveContractLoading = signal(false);
+  readonly liveTabsError = signal(false);
+  readonly liveContractError = signal(false);
+  private readonly tabsRetry = signal(0);
+  private readonly contractRetry = signal(0);
+  private readonly loadedContext = signal<ConsolidatedLiveContext | null>(null);
+  readonly liveSelectedId = signal<string | null>(null);
   private readonly additionalTabsStorage = inject(AdditionalDocumentTabsStorage);
   readonly saved = output<void>();
   readonly ocrRequested = output<readonly UploadedDocumentFile[]>();
@@ -96,7 +114,12 @@ export class ConsolidatedDocumentComponent {
 
   readonly additionalTabs = signal<readonly ConsolidatedDocumentTab[]>(this.buildAdditionalTabs(this.additionalTabsStorage.loadIds()));
   readonly tabSelections = signal<Readonly<Record<string, string | null>>>({});
-  readonly allTabs = computed<readonly ConsolidatedDocumentTab[]>(() => [...this.tabs(), ...this.additionalTabs()]);
+  readonly allTabs = computed<readonly ConsolidatedDocumentTab[]>(() => this.liveContext()
+    ? this.liveCategories().map(tab => ({
+        id: tab.id, label: tab.label,
+        documents: tab.id === this.liveSelectedId() ? this.liveDocuments() : []
+      }))
+    : [...this.tabs(), ...this.additionalTabs()]);
   readonly selectedTabIndex = signal(0);
   readonly selectedDocumentId = signal<string | null>(null);
   readonly uploadStage = signal<'none' | 'selected' | 'uploading' | 'uploaded'>('none');
@@ -123,7 +146,58 @@ export class ConsolidatedDocumentComponent {
   readonly documentStore = inject(ConsolidatedDocumentStore);
 
   constructor() {
-    void this.restoreSavedDocument();
+    effect((onCleanup) => {
+      const context = this.liveContext();
+      this.tabsRetry();
+      if (!context) {
+        untracked(() => { void this.restoreSavedDocument(); });
+        return;
+      }
+      this.loadedContext.set(null);
+      this.liveCategories.set([]);
+      this.liveSelectedId.set(null);
+      this.liveTabsError.set(false);
+      this.liveTabsLoading.set(true);
+      const subscription = this.loader.loadTabs(context).subscribe({
+        next: categories => {
+          this.liveCategories.set(categories);
+          const initial = categories.find(tab => tab.enabled && !tab.valid)
+            ?? categories.filter(tab => tab.enabled).at(-1);
+          this.liveSelectedId.set(initial?.id ?? null);
+          this.selectedTabIndex.set(initial ? categories.indexOf(initial) : -1);
+          this.loadedContext.set(context);
+          this.liveTabsLoading.set(false);
+        },
+        error: () => {
+          this.liveTabsError.set(true);
+          this.liveTabsLoading.set(false);
+        }
+      });
+      // Cleanup on lead/context change, retry, or destruction.
+      onCleanup(() => subscription.unsubscribe());
+    });
+    effect((onCleanup) => {
+      const context = this.liveContext();
+      const ready = this.loadedContext();
+      const tabId = this.liveSelectedId();
+      this.contractRetry();
+      this.liveDocuments.set([]);
+      this.liveContractError.set(false);
+      this.liveContractLoading.set(false);
+      if (!context || context !== ready || !tabId) return;
+      this.liveContractLoading.set(true);
+      const subscription = this.loader.loadContract(context, tabId).subscribe({
+        next: documents => {
+          this.liveDocuments.set(documents);
+          this.liveContractLoading.set(false);
+        },
+        error: () => {
+          this.liveContractError.set(true);
+          this.liveContractLoading.set(false);
+        }
+      });
+      onCleanup(() => subscription.unsubscribe());
+    });
   }
 
   readonly selectedDocument = computed<ConsolidatedDocumentOption | null>(() => {
@@ -270,12 +344,14 @@ export class ConsolidatedDocumentComponent {
   }
 
   categorySaved(tab: ConsolidatedDocumentTab): boolean {
+    if (this.liveContext()) return this.liveCategories().some(item => item.id === tab.id && item.valid);
     return this.documentStore.records().some((record) =>
       record.tabId === tab.id && record.status === 'saved'
     );
   }
 
   categoryDocumentLabel(tab: ConsolidatedDocumentTab): string {
+    if (this.liveContext()) return 'No document selected';
     const selectedDocumentId = this.allTabs()[this.selectedTabIndex()]?.id === tab.id
       ? this.selectedDocumentId()
       : this.tabSelections()[tab.id] ?? null;
@@ -288,6 +364,7 @@ export class ConsolidatedDocumentComponent {
   }
 
   categoryStatus(tab: ConsolidatedDocumentTab, index: number): string {
+    if (this.liveContext()) return this.liveTabDisabled(tab.id) ? 'Unavailable' : this.categorySaved(tab) ? 'Complete' : 'Pending';
     const isActive = index === this.selectedTabIndex();
     const records = this.documentStore.records().filter((record) => record.tabId === tab.id);
     const selectedRecord = isActive
@@ -312,7 +389,22 @@ export class ConsolidatedDocumentComponent {
     return 'neutral';
   }
 
+  retryLiveTabs(): void { this.tabsRetry.update(value => value + 1); }
+  retryLiveContract(): void { this.contractRetry.update(value => value + 1); }
+
+  liveTabDisabled(tabId: string): boolean {
+    return !!this.liveContext() && !this.liveCategories().some(tab => tab.id === tabId && tab.enabled);
+  }
+
   selectTab(index: number): void {
+    if (this.liveContext()) {
+      const tab = this.liveCategories()[index];
+      if (!tab?.enabled || tab.id === this.liveSelectedId()) return;
+      this.liveDocuments.set([]);
+      this.liveSelectedId.set(tab.id);
+      this.selectedTabIndex.set(index);
+      return;
+    }
     if (index === this.selectedTabIndex()) {
       return;
     }

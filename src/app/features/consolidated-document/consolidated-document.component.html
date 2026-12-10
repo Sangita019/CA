@@ -8,11 +8,24 @@
     <span class="workflow-label"><span class="workflow-dot"></span> Consolidated upload</span>
   </header>
 
+  @if (liveContext()) {
+    <p role="status">Live category and document configuration only. Upload, OCR and saving are not connected to the live backend.</p>
+    @if (liveTabsLoading()) { <p role="status">Loading categories…</p> }
+    @if (liveTabsError()) {
+      <p role="alert">Could not load categories.</p>
+      <button mat-button type="button" (click)="retryLiveTabs()">Retry categories</button>
+    }
+    @if (!liveTabsLoading() && !liveTabsError() && !allTabs().length) {
+      <p role="status">No categories returned.</p>
+    }
+  }
+
   <div class="selected-summary" aria-label="Document upload instructions">
     <strong>Documents selected</strong>
     @for (tab of allTabs(); track tab.id; let index = $index) {
       <button type="button"
         class="summary-chip"
+        [disabled]="liveTabDisabled(tab.id)"
         [class.summary-chip--saved]="categorySaved(tab)"
         [class.summary-chip--active]="selectedTabIndex() === index"
         [attr.aria-expanded]="selectedTabIndex() === index"
@@ -24,7 +37,7 @@
           <span class="summary-chip__document">{{ categoryDocumentLabel(tab) }}</span>
         }
       </button>
-      @if (isAdditionalTab(tab)) {
+      @if (!liveContext() && isAdditionalTab(tab)) {
         <button mat-button type="button"
           class="summary-chip-remove"
           [attr.aria-label]="'Delete ' + tab.label"
@@ -40,6 +53,7 @@
     @for (tab of allTabs(); track tab.id; let index = $index) {
       <mat-expansion-panel class="category-panel"
         [id]="'document-tab-panel-' + tab.id"
+        [disabled]="liveTabDisabled(tab.id)"
         [expanded]="selectedTabIndex() === index"
         (opened)="selectTab(index)"
         [attr.aria-label]="tab.label">
@@ -63,6 +77,19 @@
               Choose the document type that matches the file you are uploading.
             </p>
 
+            @if (liveContext()) {
+              @if (liveContractLoading()) { <p role="status">Loading document options…</p> }
+              @else if (liveContractError()) {
+                <p role="alert">Could not load a supported document contract.</p>
+                <button mat-button type="button" (click)="retryLiveContract()">Retry documents</button>
+              } @else {
+                @for (option of tab.documents; track option.id) {
+                  <p>{{ option.label }}</p>
+                } @empty {
+                  <p>No applicable documents returned.</p>
+                }
+              }
+            } @else {
             <ca-applicable-document-selector
               [documents]="tab.documents"
               [formControl]="documentSelectionControl"
@@ -120,12 +147,14 @@
 
 
             }
+            }
           </div>
         }
       </mat-expansion-panel>
     }
   </mat-accordion>
 
+  @if (!liveContext()) {
   <div class="additional-document-actions">
     <button mat-stroked-button color="primary" type="button" (click)="addAdditionalDocument()" [disabled]="additionalTabs().length >= 50">
       + Add another document
@@ -147,4 +176,5 @@
       {{ saving() ? 'Saving…' : 'Save Tab' }}
     </button>
   </footer>
+  }
 </section>
