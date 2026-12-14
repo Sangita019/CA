@@ -11,8 +11,9 @@ import {
   output,
   signal
 } from '@angular/core';
-import { Subscription } from 'rxjs';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Subscription, distinctUntilChanged, map } from 'rxjs';
+import { ActivatedRoute } from '@angular/router';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
@@ -42,8 +43,11 @@ import { CreditExposureCheckComponent } from './components/credit-exposure-check
 import { ADDITIONAL_DOCUMENT_OPTIONS } from './models/additional-document.models';
 import { AdditionalDocumentTabsStorage } from './services/additional-document-tabs.storage';
 
-import { ConsolidatedLiveContext, LiveCategory } from './models/consolidated-tab-state.model';
-import { ConsolidatedTabLoaderService } from './services/consolidated-tab-loader.service';
+import type { LiveCategory } from './models/consolidated-tab-state.model';
+import { mapLiveCategories, mapLiveDocuments } from './adapters/consolidated-tab.adapter';
+// Host application dependencies: adjust service import paths in das-frontend.
+import { CustomerDetailsTabService } from 'src/app/nri/workflow/services/customer-details-tab.service';
+import { TabContractService } from 'src/app/nri/workflow/services/tab-contract.service';
 
 const DEFAULT_TABS: readonly ConsolidatedDocumentTab[] = [
   {
@@ -93,25 +97,35 @@ const DEFAULT_TABS: readonly ConsolidatedDocumentTab[] = [
     DocumentStatusChipComponent,
     CreditExposureCheckComponent
   ],
-  providers: [ConsolidatedTabLoaderService],
   templateUrl: './consolidated-document.component.html',
   styleUrl: './consolidated-document.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
   readonly tabs = input<readonly ConsolidatedDocumentTab[]>(DEFAULT_TABS);
-  readonly liveContext = input<ConsolidatedLiveContext | null>(null);
-  private readonly loader = inject(ConsolidatedTabLoaderService);
+  private readonly tabService = inject(CustomerDetailsTabService);
+  private readonly tabContractService = inject(TabContractService);
+  private readonly activatedRoute = inject(ActivatedRoute);
+  private readonly routeLeadId$ = this.activatedRoute.paramMap.pipe(
+    map(params => params.get('leadId') ?? ''),
+    distinctUntilChanged()
+  );
+  readonly leadId = toSignal(this.routeLeadId$, { initialValue: '' });
+  readonly isStepEditable = input(false);
+  readonly liveContext = computed(() => {
+    const leadId = this.leadId();
+    return leadId.trim() ? { leadId, isStepEditable: this.isStepEditable() } : null;
+  });
   readonly liveCategories = signal<readonly LiveCategory[]>([]);
   readonly liveDocuments = signal<ConsolidatedDocumentOption[]>([]);
   readonly liveTabsLoading = signal(false);
   readonly liveContractLoading = signal(false);
   readonly liveTabsError = signal(false);
   readonly liveContractError = signal(false);
-  private initialLoadStarted = false;
+  private initialized = false;
   private tabsSubscription?: Subscription;
   private contractSubscription?: Subscription;
-  private readonly loadedContext = signal<ConsolidatedLiveContext | null>(null);
+  private readonly loadedContext = signal<{ readonly leadId: string; readonly isStepEditable: boolean } | null>(null);
   readonly liveSelectedId = signal<string | null>(null);
   private readonly additionalTabsStorage = inject(AdditionalDocumentTabsStorage);
   readonly saved = output<void>();
@@ -152,19 +166,20 @@ export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
   readonly documentStore = inject(ConsolidatedDocumentStore);
 
   ngOnInit(): void {
-    if (!this.initialLoadStarted) this.loadLiveTabs();
+    this.initialized = true;
+    this.routeLeadId$
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => this.loadLiveTabs());
   }
 
   ngOnChanges(changes: SimpleChanges): void {
-    if (changes['liveContext'] || changes['tabs']) {
-      if (changes['liveContext'] || !this.liveContext()) {
-        this.loadLiveTabs();
-      }
+    if (!this.initialized) return;
+    if (changes['isStepEditable'] || (changes['tabs'] && !this.liveContext())) {
+      this.loadLiveTabs();
     }
   }
 
   private loadLiveTabs(): void {
-    this.initialLoadStarted = true;
     this.tabsSubscription?.unsubscribe();
     this.contractSubscription?.unsubscribe();
     const context = this.liveContext();
@@ -183,8 +198,8 @@ export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
     }
 
     this.liveTabsLoading.set(true);
-    this.tabsSubscription = this.loader.loadTabs(context)
-      .pipe(takeUntilDestroyed(this.destroyRef))
+    this.tabsSubscription = this.tabService.getTabs(context.leadId)
+      .pipe(map(mapLiveCategories), takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: categories => {
           this.liveCategories.set(categories);
@@ -213,8 +228,8 @@ export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
     if (!context || context !== this.loadedContext() || !tabId) return;
 
     this.liveContractLoading.set(true);
-    this.contractSubscription = this.loader.loadContract(context, tabId)
-      .pipe(takeUntilDestroyed(this.destroyRef))
+    this.contractSubscription = this.tabContractService.getTabContract(context.leadId, tabId, context.isStepEditable)
+      .pipe(map(response => mapLiveDocuments(response, tabId)), takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: documents => {
           this.liveDocuments.set(documents);
