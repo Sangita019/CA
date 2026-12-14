@@ -3,13 +3,15 @@ import {
   Component,
   DestroyRef,
   computed,
-  effect,
-  untracked,
+  OnChanges,
+  OnInit,
+  SimpleChanges,
   inject,
   input,
   output,
   signal
 } from '@angular/core';
+import { Subscription } from 'rxjs';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
@@ -93,7 +95,7 @@ const DEFAULT_TABS: readonly ConsolidatedDocumentTab[] = [
   styleUrl: './consolidated-document.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush
 })
-export class ConsolidatedDocumentComponent {
+export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
   readonly tabs = input<readonly ConsolidatedDocumentTab[]>(DEFAULT_TABS);
   readonly liveContext = input<ConsolidatedLiveContext | null>(null);
   private readonly loader = inject(ConsolidatedTabLoaderService);
@@ -103,8 +105,9 @@ export class ConsolidatedDocumentComponent {
   readonly liveContractLoading = signal(false);
   readonly liveTabsError = signal(false);
   readonly liveContractError = signal(false);
-  private readonly tabsRetry = signal(0);
-  private readonly contractRetry = signal(0);
+  private initialLoadStarted = false;
+  private tabsSubscription?: Subscription;
+  private contractSubscription?: Subscription;
   private readonly loadedContext = signal<ConsolidatedLiveContext | null>(null);
   readonly liveSelectedId = signal<string | null>(null);
   private readonly additionalTabsStorage = inject(AdditionalDocumentTabsStorage);
@@ -145,20 +148,41 @@ export class ConsolidatedDocumentComponent {
   private readonly fileStorage = inject(DocumentFileStorageService);
   readonly documentStore = inject(ConsolidatedDocumentStore);
 
-  constructor() {
-    effect((onCleanup) => {
-      const context = this.liveContext();
-      this.tabsRetry();
-      if (!context) {
-        untracked(() => { void this.restoreSavedDocument(); });
-        return;
+  ngOnInit(): void {
+    if (!this.initialLoadStarted) this.loadLiveTabs();
+  }
+
+  ngOnChanges(changes: SimpleChanges): void {
+    if (changes['liveContext'] || changes['tabs']) {
+      if (changes['liveContext'] || !this.liveContext()) {
+        this.loadLiveTabs();
       }
-      this.loadedContext.set(null);
-      this.liveCategories.set([]);
-      this.liveSelectedId.set(null);
-      this.liveTabsError.set(false);
-      this.liveTabsLoading.set(true);
-      const subscription = this.loader.loadTabs(context).subscribe({
+    }
+  }
+
+  private loadLiveTabs(): void {
+    this.initialLoadStarted = true;
+    this.tabsSubscription?.unsubscribe();
+    this.contractSubscription?.unsubscribe();
+    const context = this.liveContext();
+    this.loadedContext.set(null);
+    this.liveCategories.set([]);
+    this.liveSelectedId.set(null);
+    this.liveDocuments.set([]);
+    this.liveTabsError.set(false);
+    this.liveContractError.set(false);
+    this.liveTabsLoading.set(false);
+    this.liveContractLoading.set(false);
+
+    if (!context) {
+      void this.restoreSavedDocument();
+      return;
+    }
+
+    this.liveTabsLoading.set(true);
+    this.tabsSubscription = this.loader.loadTabs(context)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
         next: categories => {
           this.liveCategories.set(categories);
           const initial = categories.find(tab => tab.enabled && !tab.valid)
@@ -167,26 +191,28 @@ export class ConsolidatedDocumentComponent {
           this.selectedTabIndex.set(initial ? categories.indexOf(initial) : -1);
           this.loadedContext.set(context);
           this.liveTabsLoading.set(false);
+          this.loadLiveContract();
         },
         error: () => {
           this.liveTabsError.set(true);
           this.liveTabsLoading.set(false);
         }
       });
-      // Cleanup on lead/context change, retry, or destruction.
-      onCleanup(() => subscription.unsubscribe());
-    });
-    effect((onCleanup) => {
-      const context = this.liveContext();
-      const ready = this.loadedContext();
-      const tabId = this.liveSelectedId();
-      this.contractRetry();
-      this.liveDocuments.set([]);
-      this.liveContractError.set(false);
-      this.liveContractLoading.set(false);
-      if (!context || context !== ready || !tabId) return;
-      this.liveContractLoading.set(true);
-      const subscription = this.loader.loadContract(context, tabId).subscribe({
+  }
+
+  private loadLiveContract(): void {
+    this.contractSubscription?.unsubscribe();
+    const context = this.liveContext();
+    const tabId = this.liveSelectedId();
+    this.liveDocuments.set([]);
+    this.liveContractError.set(false);
+    this.liveContractLoading.set(false);
+    if (!context || context !== this.loadedContext() || !tabId) return;
+
+    this.liveContractLoading.set(true);
+    this.contractSubscription = this.loader.loadContract(context, tabId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
         next: documents => {
           this.liveDocuments.set(documents);
           this.liveContractLoading.set(false);
@@ -196,8 +222,6 @@ export class ConsolidatedDocumentComponent {
           this.liveContractLoading.set(false);
         }
       });
-      onCleanup(() => subscription.unsubscribe());
-    });
   }
 
   readonly selectedDocument = computed<ConsolidatedDocumentOption | null>(() => {
@@ -389,8 +413,8 @@ export class ConsolidatedDocumentComponent {
     return 'neutral';
   }
 
-  retryLiveTabs(): void { this.tabsRetry.update(value => value + 1); }
-  retryLiveContract(): void { this.contractRetry.update(value => value + 1); }
+  retryLiveTabs(): void { this.loadLiveTabs(); }
+  retryLiveContract(): void { this.loadLiveContract(); }
 
   liveTabDisabled(tabId: string): boolean {
     return !!this.liveContext() && !this.liveCategories().some(tab => tab.id === tabId && tab.enabled);
@@ -403,6 +427,7 @@ export class ConsolidatedDocumentComponent {
       this.liveDocuments.set([]);
       this.liveSelectedId.set(tab.id);
       this.selectedTabIndex.set(index);
+      this.loadLiveContract();
       return;
     }
     if (index === this.selectedTabIndex()) {
