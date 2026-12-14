@@ -1,0 +1,10 @@
+<p>{{ field.label }}</p>
+<ca-applicable-document-selector
+  [documents]="documents"
+  [formControl]="control"
+  [unavailableDocumentIds]="unavailableDocumentIds"
+  [unavailableDocumentMessages]="unavailableDocumentMessages"
+/>
+@if (control.touched && control.invalid) {
+  <p role="alert">Select an available document.</p>
+}
