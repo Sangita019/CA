@@ -1,0 +1,11 @@
+<h2>Consolidated Upload — selector demo</h2>
+@for (category of categories; track category.id) {
+  <button mat-stroked-button type="button"
+    [attr.aria-pressed]="activeTab() === category.id"
+    (click)="activeTab.set(category.id)">{{ category.label }}</button>
+}
+@for (field of contract().body.content.formFields; track field.id) {
+  <ca-dynamic-renderer [field]="field" [documents]="documents()" [control]="control()" />
+}
+<p>Selection: {{ control().value ?? 'None' }}</p>
+<p>Selection valid: {{ control().valid }}</p>
