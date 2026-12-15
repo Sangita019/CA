@@ -34,7 +34,8 @@ import { DocumentFileStorageService } from './services/document-file-storage.ser
 import { ConsolidatedDocumentStore } from './store/consolidated-document.store';
 import { DocumentPreviewComponent } from './components/document-preview/document-preview.component';
 // Host application dependency: adjust the import path when integrating CA.
-import { ConsolidatedDynamicRendererComponent } from './components/consolidated-dynamic-renderer/consolidated-dynamic-renderer.component';
+import { ContextualDynamicRendererComponent } from './components/contextual-dynamic-renderer/contextual-dynamic-renderer.component';
+import type { ConsolidatedRouteContext } from './services/consolidated-route-context.service';
 import { ApplicableDocumentSelectorComponent } from './components/applicable-document-selector/applicable-document-selector.component';
 import { DocumentUploadWorkflowComponent } from './components/document-upload-workflow/document-upload-workflow.component';
 import { DocumentUploadItem } from './components/document-upload-workflow/models/document-upload.models';
@@ -97,7 +98,7 @@ const DEFAULT_TABS: readonly ConsolidatedDocumentTab[] = [
     ReactiveFormsModule,
     DocumentPreviewComponent,
     ApplicableDocumentSelectorComponent,
-    ConsolidatedDynamicRendererComponent,
+    ContextualDynamicRendererComponent,
     DocumentUploadWorkflowComponent,
     DocumentStatusChipComponent,
     CreditExposureCheckComponent
@@ -117,6 +118,16 @@ export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
   );
   readonly leadId = toSignal(this.routeLeadId$, { initialValue: '' });
   readonly isStepEditable = input(false);
+  // Host supplies the existing NRI CUSTOMER_DETAILS_TAB_ID constant.
+  readonly categoryRouteParamKey = input<string>();
+  readonly rendererContext = computed<ConsolidatedRouteContext | null>(() => {
+    const leadId = this.leadId();
+    const tabId = this.liveSelectedId();
+    const tabParamKey = this.categoryRouteParamKey();
+    if (!leadId.trim() || !tabId || !tabParamKey?.trim() ||
+        ['leadId', '__proto__', 'constructor', 'prototype'].includes(tabParamKey)) return null;
+    return { leadId, tabId, leadParamKey: 'leadId', tabParamKey };
+  });
   readonly liveContext = computed(() => {
     const leadId = this.leadId();
     return leadId.trim() ? { leadId, isStepEditable: this.isStepEditable() } : null;
