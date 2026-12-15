@@ -34,7 +34,7 @@ import { DocumentFileStorageService } from './services/document-file-storage.ser
 import { ConsolidatedDocumentStore } from './store/consolidated-document.store';
 import { DocumentPreviewComponent } from './components/document-preview/document-preview.component';
 // Host application dependency: adjust the import path when integrating CA.
-import { DynamicRendererComponent } from 'src/app/nri/workflow/dynamic-renderer/dynamic-renderer.component';
+import { ConsolidatedDynamicRendererComponent } from './components/consolidated-dynamic-renderer/consolidated-dynamic-renderer.component';
 import { ApplicableDocumentSelectorComponent } from './components/applicable-document-selector/applicable-document-selector.component';
 import { DocumentUploadWorkflowComponent } from './components/document-upload-workflow/document-upload-workflow.component';
 import { DocumentUploadItem } from './components/document-upload-workflow/models/document-upload.models';
@@ -97,7 +97,7 @@ const DEFAULT_TABS: readonly ConsolidatedDocumentTab[] = [
     ReactiveFormsModule,
     DocumentPreviewComponent,
     ApplicableDocumentSelectorComponent,
-    DynamicRendererComponent,
+    ConsolidatedDynamicRendererComponent,
     DocumentUploadWorkflowComponent,
     DocumentStatusChipComponent,
     CreditExposureCheckComponent
