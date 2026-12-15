@@ -82,16 +82,21 @@
               @else if (liveContractError()) {
                 <p role="alert">Could not load a supported document contract.</p>
                 <button mat-button type="button" (click)="retryLiveContract()">Retry documents</button>
-              } @else {
-                @for (formField of formFields(); track formField.id) {
-                  <ca-consolidated-dynamic-renderer
-                    [formField]="formField"
-                    [dataFlows]="dataFlows()"
-                    [do$]="do$"
-                    (valueEvent)="onValueChange($event, formField)" />
-                } @empty {
-                  <p>No form fields returned.</p>
+              } @else if (rendererContext(); as context) {
+                @for (routeContext of [context]; track routeContext) {
+                  @for (formField of formFields(); track formField) {
+                    <ca-contextual-dynamic-renderer
+                      [context]="routeContext"
+                      [formField]="formField"
+                      [dataFlows]="dataFlows()"
+                      [do$]="do$"
+                      (valueEvent)="onValueChange($event, formField)" />
+                  } @empty {
+                    <p>No form fields returned.</p>
+                  }
                 }
+              } @else {
+                <p role="alert">Document renderer context is not configured.</p>
               }
             } @else {
             <ca-applicable-document-selector
