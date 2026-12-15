@@ -83,6 +83,13 @@
                 <p role="alert">Could not load a supported document contract.</p>
                 <button mat-button type="button" (click)="retryLiveContract()">Retry documents</button>
               } @else if (rendererContext(); as context) {
+                @if (canEditTab()) {
+                  <div class="category-edit-actions">
+                    <button mat-raised-button color="accent" type="button" (click)="onEdit()">
+                      Edit Tab
+                    </button>
+                  </div>
+                }
                 @for (routeContext of [context]; track routeContext) {
                   @for (formField of formFields(); track formField) {
                     <ca-contextual-dynamic-renderer
