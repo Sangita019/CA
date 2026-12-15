@@ -11,7 +11,7 @@ import {
   output,
   signal
 } from '@angular/core';
-import { Subscription, distinctUntilChanged, map } from 'rxjs';
+import { Subject, Subscription, distinctUntilChanged, map } from 'rxjs';
 import { ActivatedRoute } from '@angular/router';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
@@ -48,6 +48,11 @@ import { mapLiveCategories, mapLiveDocuments } from './adapters/consolidated-tab
 // Host application dependencies: adjust service import paths in das-frontend.
 import { CustomerDetailsTabService } from 'src/app/nri/workflow/services/customer-details-tab.service';
 import { TabContractService } from 'src/app/nri/workflow/services/tab-contract.service';
+
+import type { IContractResponse, IFormField, IDataFlows } from 'src/app/nri/workflow/models/contract.model';
+import type { IContractCompValue } from 'src/app/nri/workflow/models/contract-comp-value.model';
+import { DO_CONTRACT } from 'src/app/nri/workflow/models/constants/contract.constant';
+import { ComponentType } from 'src/app/nri/workflow/constants/component-type.constant';
 
 const DEFAULT_TABS: readonly ConsolidatedDocumentTab[] = [
   {
@@ -165,6 +170,22 @@ export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
   private readonly fileStorage = inject(DocumentFileStorageService);
   readonly documentStore = inject(ConsolidatedDocumentStore);
 
+  readonly formFields = signal<IFormField[]>([]);
+  readonly dataFlows = signal<IDataFlows | undefined>(undefined);
+  readonly componentType = ComponentType;
+  private readonly doSub$ = new Subject<DO_CONTRACT>();
+  readonly do$ = this.doSub$.asObservable();
+  readonly requestPayload = signal<Record<string, unknown>>({});
+  readonly validityStatus = signal<Record<string, boolean>>({});
+
+  private clearLiveContract(): void {
+    this.formFields.set([]);
+    this.dataFlows.set(undefined);
+    this.requestPayload.set({});
+    this.validityStatus.set({});
+    this.liveDocuments.set([]);
+  }
+
   ngOnInit(): void {
     this.initialized = true;
     this.routeLeadId$
@@ -186,7 +207,7 @@ export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
     this.loadedContext.set(null);
     this.liveCategories.set([]);
     this.liveSelectedId.set(null);
-    this.liveDocuments.set([]);
+    this.clearLiveContract();
     this.liveTabsError.set(false);
     this.liveContractError.set(false);
     this.liveTabsLoading.set(false);
@@ -222,17 +243,31 @@ export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
     this.contractSubscription?.unsubscribe();
     const context = this.liveContext();
     const tabId = this.liveSelectedId();
-    this.liveDocuments.set([]);
+    this.clearLiveContract();
     this.liveContractError.set(false);
     this.liveContractLoading.set(false);
     if (!context || context !== this.loadedContext() || !tabId) return;
 
     this.liveContractLoading.set(true);
     this.contractSubscription = this.tabContractService.getTabContract(context.leadId, tabId, context.isStepEditable)
-      .pipe(map(response => mapLiveDocuments(response, tabId)), takeUntilDestroyed(this.destroyRef))
+      .pipe(
+        map((response: IContractResponse) => {
+          const content = response.body?.content;
+          if (!response.success || !content || content.tabName !== tabId) {
+            throw new Error('Invalid tab contract');
+          }
+          const fields = [...content.formFields].sort((a, b) => a.order - b.order);
+          const documents = fields.some(field => field.type === ComponentType.FILE_UPLOAD)
+            ? mapLiveDocuments(response, tabId) : [];
+          return { fields, documents, dataFlows: content.dataFlow };
+        }),
+        takeUntilDestroyed(this.destroyRef)
+      )
       .subscribe({
-        next: documents => {
-          this.liveDocuments.set(documents);
+        next: contract => {
+          this.dataFlows.set(contract.dataFlows);
+          this.liveDocuments.set(contract.documents);
+          this.formFields.set(contract.fields);
           this.liveContractLoading.set(false);
         },
         error: () => {
@@ -240,6 +275,18 @@ export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
           this.liveContractLoading.set(false);
         }
       });
+  }
+
+  onValueChange(value: IContractCompValue, formField: IFormField): void {
+    const key = (value.formField ?? formField).requestPayload.requestField;
+    if (!key || ['__proto__', 'constructor', 'prototype'].includes(key)) return;
+    this.validityStatus.update(status => ({ ...status, [key]: value.valid }));
+    this.requestPayload.update(payload => {
+      const next = { ...payload };
+      if (value.valid) next[key] = value.value;
+      else delete next[key];
+      return next;
+    });
   }
 
   readonly selectedDocument = computed<ConsolidatedDocumentOption | null>(() => {
