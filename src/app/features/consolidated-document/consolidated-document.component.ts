@@ -52,7 +52,8 @@ import { TabContractService } from 'src/app/nri/workflow/services/tab-contract.s
 
 import type { IContractResponse, IFormField, IDataFlows } from 'src/app/nri/workflow/models/contract.model';
 import type { IContractCompValue } from 'src/app/nri/workflow/models/contract-comp-value.model';
-import { DO_CONTRACT } from 'src/app/nri/workflow/models/constants/contract.constant';
+// Host dependency: verify the route constant export in das-frontend.
+import { CUSTOMER_DETAILS_TAB_ID, DO_CONTRACT } from 'src/app/nri/workflow/models/constants/contract.constant';
 import { ComponentType } from 'src/app/nri/workflow/constants/component-type.constant';
 
 const DEFAULT_TABS: readonly ConsolidatedDocumentTab[] = [
@@ -118,15 +119,16 @@ export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
   );
   readonly leadId = toSignal(this.routeLeadId$, { initialValue: '' });
   readonly isStepEditable = input(false);
-  // Host supplies the existing NRI CUSTOMER_DETAILS_TAB_ID constant.
-  readonly categoryRouteParamKey = input<string>();
   readonly rendererContext = computed<ConsolidatedRouteContext | null>(() => {
     const leadId = this.leadId();
     const tabId = this.liveSelectedId();
-    const tabParamKey = this.categoryRouteParamKey();
-    if (!leadId.trim() || !tabId || !tabParamKey?.trim() ||
-        ['leadId', '__proto__', 'constructor', 'prototype'].includes(tabParamKey)) return null;
-    return { leadId, tabId, leadParamKey: 'leadId', tabParamKey };
+    if (!leadId.trim() || !tabId) return null;
+    return {
+      leadId,
+      tabId,
+      leadParamKey: 'leadId',
+      tabParamKey: CUSTOMER_DETAILS_TAB_ID
+    };
   });
   readonly liveContext = computed(() => {
     const leadId = this.leadId();
