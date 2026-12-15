@@ -11,7 +11,7 @@ import {
   output,
   signal
 } from '@angular/core';
-import { Subject, Subscription, distinctUntilChanged, map } from 'rxjs';
+import { Subject, Subscription, combineLatest, distinctUntilChanged, map } from 'rxjs';
 import { ActivatedRoute } from '@angular/router';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
@@ -48,6 +48,7 @@ import type { LiveCategory } from './models/consolidated-tab-state.model';
 import { mapLiveCategories, mapLiveDocuments } from './adapters/consolidated-tab.adapter';
 // Host application dependencies: adjust service import paths in das-frontend.
 import { CustomerDetailsTabService } from 'src/app/nri/workflow/services/customer-details-tab.service';
+import { WorkflowStateService } from 'src/app/nri/workflow/services/workflow-state.service';
 import { TabContractService } from 'src/app/nri/workflow/services/tab-contract.service';
 
 import type { IContractResponse, IFormField, IDataFlows } from 'src/app/nri/workflow/models/contract.model';
@@ -118,7 +119,18 @@ export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
     distinctUntilChanged()
   );
   readonly leadId = toSignal(this.routeLeadId$, { initialValue: '' });
-  readonly isStepEditable = input(false);
+  private readonly workflowState = inject(WorkflowStateService);
+  private readonly workflowEditable = toSignal(
+    this.workflowState.workflowCurrentStep$.pipe(
+      map(step => step?.stepStatus?.isEditable === true),
+      distinctUntilChanged()
+    ),
+    { initialValue: false }
+  );
+  readonly isStepEditable = input<boolean>();
+  readonly effectiveStepEditable = computed(() =>
+    this.workflowEditable() && this.isStepEditable() !== false
+  );
   readonly rendererContext = computed<ConsolidatedRouteContext | null>(() => {
     const leadId = this.leadId();
     const tabId = this.liveSelectedId();
@@ -132,7 +144,7 @@ export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
   });
   readonly liveContext = computed(() => {
     const leadId = this.leadId();
-    return leadId.trim() ? { leadId, isStepEditable: this.isStepEditable() } : null;
+    return leadId.trim() ? { leadId, isStepEditable: this.effectiveStepEditable() } : null;
   });
   readonly liveCategories = signal<readonly LiveCategory[]>([]);
   readonly liveDocuments = signal<ConsolidatedDocumentOption[]>([]);
@@ -191,7 +203,24 @@ export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
   readonly requestPayload = signal<Record<string, unknown>>({});
   readonly validityStatus = signal<Record<string, boolean>>({});
 
+  readonly isEditing = signal(false);
+  readonly canEditTab = computed(() => {
+    const tabId = this.liveSelectedId();
+    return this.effectiveStepEditable() &&
+      !!tabId && !this.liveTabDisabled(tabId) &&
+      !this.isEditing() && !this.liveContractLoading() &&
+      !this.liveContractError() && !!this.rendererContext() &&
+      this.formFields().some(field => field.isDisabled && !field.isReadOnly);
+  });
+
+  onEdit(): void {
+    if (!this.canEditTab()) return;
+    this.isEditing.set(true);
+    this.doSub$.next(DO_CONTRACT.EDIT);
+  }
+
   private clearLiveContract(): void {
+    this.isEditing.set(false);
     this.formFields.set([]);
     this.dataFlows.set(undefined);
     this.requestPayload.set({});
@@ -201,7 +230,13 @@ export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
 
   ngOnInit(): void {
     this.initialized = true;
-    this.routeLeadId$
+    combineLatest([
+      this.routeLeadId$,
+      this.workflowState.workflowCurrentStep$.pipe(
+        map(step => step?.stepStatus?.isEditable === true),
+        distinctUntilChanged()
+      )
+    ])
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(() => this.loadLiveTabs());
   }
