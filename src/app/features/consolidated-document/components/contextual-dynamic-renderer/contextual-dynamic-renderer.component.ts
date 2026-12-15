@@ -4,16 +4,16 @@ import type { Observable } from 'rxjs';
 import type { IDataFlows, IFormField } from 'src/app/nri/workflow/models/contract.model';
 import type { IContractCompValue } from 'src/app/nri/workflow/models/contract-comp-value.model';
 import type { DO_CONTRACT } from 'src/app/nri/workflow/models/constants/contract.constant';
-import { ConsolidatedDynamicRendererComponent } from '../consolidated-dynamic-renderer/consolidated-dynamic-renderer.component';
+import { DynamicRendererComponent } from 'src/app/nri/workflow/dynamic-renderer/dynamic-renderer.component';
 import { ConsolidatedRouteContextService, type ConsolidatedRouteContext } from '../../services/consolidated-route-context.service';
 
 @Component({
   selector: 'ca-contextual-dynamic-renderer',
   standalone: true,
-  imports: [ConsolidatedDynamicRendererComponent],
+  imports: [DynamicRendererComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <ca-consolidated-dynamic-renderer
+    <app-dynamic-renderer
       [formField]="formField()"
       [dataFlows]="dataFlows()"
       [do$]="do$()"
