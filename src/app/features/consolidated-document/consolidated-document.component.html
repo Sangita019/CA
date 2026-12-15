@@ -84,21 +84,11 @@
                 <button mat-button type="button" (click)="retryLiveContract()">Retry documents</button>
               } @else {
                 @for (formField of formFields(); track formField.id) {
-                  @if (formField.type === componentType.FILE_UPLOAD) {
-                    <ca-applicable-document-selector
-                      [formField]="formField"
-                      [documents]="tab.documents"
-                      [do$]="do$"
-                      [unavailableDocumentIds]="unavailableDocumentIds()"
-                      [unavailableDocumentMessages]="unavailableDocumentMessages()"
-                      (valueEvent)="onValueChange($event, formField)" />
-                  } @else {
-                    <app-dynamic-renderer
-                      [formField]="formField"
-                      [dataFlows]="dataFlows()"
-                      [do$]="do$"
-                      (valueEvent)="onValueChange($event, formField)" />
-                  }
+                  <ca-consolidated-dynamic-renderer
+                    [formField]="formField"
+                    [dataFlows]="dataFlows()"
+                    [do$]="do$"
+                    (valueEvent)="onValueChange($event, formField)" />
                 } @empty {
                   <p>No form fields returned.</p>
                 }
