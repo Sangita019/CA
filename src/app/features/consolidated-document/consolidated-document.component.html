@@ -18,6 +18,8 @@
     @if (!liveTabsLoading() && !liveTabsError() && !allTabs().length) {
       <p role="status">No categories returned.</p>
     }
+  } @else {
+    <p role="status">Waiting for lead context.</p>
   }
 
   <div class="selected-summary" aria-label="Document upload instructions">
@@ -37,14 +39,6 @@
           <span class="summary-chip__document">{{ categoryDocumentLabel(tab) }}</span>
         }
       </button>
-      @if (!liveContext() && isAdditionalTab(tab)) {
-        <button mat-button type="button"
-          class="summary-chip-remove"
-          [attr.aria-label]="'Delete ' + tab.label"
-          (click)="$event.stopPropagation(); removeAdditionalDocument(tab)">
-          Remove
-        </button>
-      }
     }
     <span class="summary-note">Select one document per category</span>
   </div>
@@ -171,12 +165,6 @@
   </mat-accordion>
 
   @if (!liveContext()) {
-  <div class="additional-document-actions">
-    <button mat-stroked-button color="primary" type="button" (click)="addAdditionalDocument()" [disabled]="additionalTabs().length >= 50">
-      + Add another document
-    </button>
-  </div>
-
   <ca-credit-exposure-check />
 
   <footer class="save-footer">
