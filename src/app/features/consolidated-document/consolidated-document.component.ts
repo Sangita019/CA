@@ -8,7 +8,6 @@ import {
   SimpleChanges,
   Inject,
   Signal,
-  WritableSignal,
   input,
   output,
   signal
@@ -43,8 +42,6 @@ import { DocumentUploadWorkflowComponent } from './components/document-upload-wo
 import { DocumentUploadItem } from './components/document-upload-workflow/models/document-upload.models';
 import { DocumentStatusChipComponent } from './components/document-status-chip/document-status-chip.component';
 import { CreditExposureCheckComponent } from './components/credit-exposure-check/credit-exposure-check.component';
-import { ADDITIONAL_DOCUMENT_OPTIONS } from './models/additional-document.models';
-import { AdditionalDocumentTabsStorage } from './services/additional-document-tabs.storage';
 
 import type { LiveCategory } from './models/consolidated-tab-state.model';
 import { mapLiveCategories, mapLiveDocuments } from './adapters/consolidated-tab.adapter';
@@ -58,39 +55,6 @@ import type { IContractCompValue } from 'src/app/nri/workflow/models/contract-co
 // Host dependency: verify the route constant export in das-frontend.
 import { CUSTOMER_DETAILS_TAB_ID, DO_CONTRACT } from 'src/app/nri/workflow/models/constants/contract.constant';
 import { ComponentType } from 'src/app/nri/workflow/constants/component-type.constant';
-
-const DEFAULT_TABS: readonly ConsolidatedDocumentTab[] = [
-  {
-    id: 'overseas-address',
-    label: 'Overseas Address',
-    documents: [
-      { id: 'passport', label: 'Passport', required: true },
-      { id: 'overseas-address-proof', label: 'Overseas Address Proof', required: true }
-    ]
-  },
-  {
-    id: 'current-address',
-    label: 'Indian Address',
-    documents: [
-      { id: 'passport', label: 'Passport', required: true },
-      { id: 'address-proof', label: 'Address Proof', required: true }
-    ]
-  },
-  {
-    id: 'officially-valid-documents',
-    label: 'Identity',
-    documents: [
-      { id: 'passport', label: 'Passport', required: true },
-      { id: 'driving-licence', label: 'Driving Licence', required: true },
-      { id: 'epic-voter-card', label: 'EPIC / Voter Card', required: true },
-      { id: 'nrega-job-card', label: 'NREGA Job Card', required: false },
-      { id: 'aadhaar', label: 'Aadhaar', required: false },
-      { id: 'pan', label: 'PAN', required: true },
-      { id: 'form-60', label: 'Form-60', required: false },
-      { id: 'supporting-document', label: 'Supporting Document', required: false }
-    ]
-  }
-];
 
 @Component({
   selector: 'ca-consolidated-document',
@@ -112,7 +76,6 @@ const DEFAULT_TABS: readonly ConsolidatedDocumentTab[] = [
   changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
-  readonly tabs = input<readonly ConsolidatedDocumentTab[]>(DEFAULT_TABS);
   private readonly routeLeadId$: Observable<string>;
   readonly leadId: Signal<string>;
   private readonly workflowEditable: Signal<boolean>;
@@ -150,15 +113,14 @@ export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
   readonly ocrRequested = output<readonly UploadedDocumentFile[]>();
   readonly documentIdConfirmed = output<string>();
 
-  readonly additionalTabs: WritableSignal<readonly ConsolidatedDocumentTab[]>;
   readonly tabSelections = signal<Readonly<Record<string, string | null>>>({});
-  readonly allTabs = computed<readonly ConsolidatedDocumentTab[]>(() => this.liveContext()
-    ? this.liveCategories().map(tab => ({
-        id: tab.id, label: tab.label,
-        documents: tab.id === this.liveSelectedId() ? this.liveDocuments() : []
-      }))
-    : [...this.tabs(), ...this.additionalTabs()]);
-  readonly selectedTabIndex = signal(0);
+  readonly allTabs = computed<readonly ConsolidatedDocumentTab[]>(() =>
+    this.liveCategories().map(tab => ({
+      id: tab.id, label: tab.label,
+      documents: tab.id === this.liveSelectedId() ? this.liveDocuments() : []
+    }))
+  );
+  readonly selectedTabIndex = signal(-1);
   readonly selectedDocumentId = signal<string | null>(null);
   readonly uploadStage = signal<'none' | 'selected' | 'uploading' | 'uploaded'>('none');
   readonly files = signal<readonly (UploadedDocumentFile & { sourceFile: File })[]>([]);
@@ -201,7 +163,6 @@ export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
     private readonly tabContractService: TabContractService,
     private readonly activatedRoute: ActivatedRoute,
     private readonly workflowState: WorkflowStateService,
-    private readonly additionalTabsStorage: AdditionalDocumentTabsStorage,
     private readonly dialog: MatDialog,
     private readonly destroyRef: DestroyRef,
     @Inject(DOCUMENT_OCR_GATEWAY)
@@ -220,9 +181,6 @@ export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
         distinctUntilChanged()
       ),
       { initialValue: false }
-    );
-    this.additionalTabs = signal<readonly ConsolidatedDocumentTab[]>(
-      this.buildAdditionalTabs(this.additionalTabsStorage.loadIds())
     );
   }
 
@@ -256,7 +214,7 @@ export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
 
   ngOnChanges(changes: SimpleChanges): void {
     if (!this.initialized) return;
-    if (changes['isStepEditable'] || (changes['tabs'] && !this.liveContext())) {
+    if (changes['isStepEditable']) {
       this.loadLiveTabs();
     }
   }
@@ -268,16 +226,14 @@ export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
     this.loadedContext.set(null);
     this.liveCategories.set([]);
     this.liveSelectedId.set(null);
+    this.selectedTabIndex.set(-1);
     this.clearLiveContract();
     this.liveTabsError.set(false);
     this.liveContractError.set(false);
     this.liveTabsLoading.set(false);
     this.liveContractLoading.set(false);
 
-    if (!context) {
-      void this.restoreSavedDocument();
-      return;
-    }
+    if (!context) return;
 
     this.liveTabsLoading.set(true);
     this.tabsSubscription = this.tabService.getTabs(context.leadId)
@@ -382,116 +338,6 @@ export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
   readonly unavailableDocumentIds = computed<ReadonlySet<string>>(() =>
     new Set(this.unavailableDocumentMessages().keys())
   );
-
-  addAdditionalDocument(): void {
-    const existingTabs = this.additionalTabs();
-    if (existingTabs.length >= 50) return;
-    const nextNumber = existingTabs.reduce((maximum, tab) => {
-      const suffix = Number(tab.id.replace('additional-document-', ''));
-      return Number.isInteger(suffix) ? Math.max(maximum, suffix) : maximum;
-    }, 0) + 1;
-    const tab: ConsolidatedDocumentTab = {
-      id: `additional-document-${nextNumber}`,
-      label: `Additional document ${existingTabs.length + 1} (optional)`,
-      documents: [...ADDITIONAL_DOCUMENT_OPTIONS]
-    };
-    this.additionalTabs.update((tabs) => [...tabs, tab]);
-    this.additionalTabsStorage.saveIds(this.additionalTabs().map((item) => item.id));
-    this.changeSelectionWithConfirmation(() => {
-      const nextIndex = this.allTabs().findIndex((item) => item.id === tab.id);
-      this.selectedTabIndex.set(nextIndex);
-      this.selectedDocumentId.set(null);
-      this.documentSelectionControl.setValue(null);
-      this.tabSelections.update((selections) => ({ ...selections, [tab.id]: null }));
-      this.documentStore.select(tab.id, null);
-    });
-  }
-
-  isAdditionalTab(tab: ConsolidatedDocumentTab): boolean {
-    return tab.id.startsWith('additional-document-');
-  }
-
-  removeAdditionalDocument(tab: ConsolidatedDocumentTab): void {
-    if (!this.isAdditionalTab(tab)) return;
-    const dialogData: ChangeDocumentDialogData = {
-      currentDocument: `${tab.label}. Its selected files and saved OCR data will be deleted.`
-    };
-    this.dialog.open(ChangeDocumentDialogComponent, {
-      width: 'min(420px, calc(100vw - 32px))',
-      data: dialogData,
-      disableClose: true
-    }).afterClosed()
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((confirmed: boolean | undefined) => {
-        if (confirmed) void this.deleteAdditionalDocument(tab);
-      });
-  }
-
-  private async deleteAdditionalDocument(tab: ConsolidatedDocumentTab): Promise<void> {
-    const currentTabs = this.additionalTabs();
-    const tabIndex = currentTabs.findIndex((item) => item.id === tab.id);
-    if (tabIndex < 0) return;
-
-    const deletedGlobalIndex = this.tabs().length + tabIndex;
-    const activeGlobalIndex = this.selectedTabIndex();
-    const wasActive = this.allTabs()[activeGlobalIndex]?.id === tab.id;
-    const records = this.documentStore.records().filter((record) => record.tabId === tab.id);
-    const documentIds = new Set([
-      ...tab.documents.map((document) => document.id),
-      ...records.map((record) => record.documentId)
-    ]);
-
-    this.additionalTabs.set(currentTabs.filter((item) => item.id !== tab.id)
-      .map((item, index) => ({
-        ...item,
-        label: `Additional document ${index + 1} (optional)`
-      })));
-    this.additionalTabsStorage.saveIds(this.additionalTabs().map((item) => item.id));
-    this.documentStore.clearTab(tab.id);
-    this.tabSelections.update((selections) => {
-      const next = { ...selections };
-      delete next[tab.id];
-      return next;
-    });
-
-    const storageResults = await Promise.allSettled(
-      Array.from(documentIds, (documentId) => this.fileStorage.deleteBundle(documentId, tab.id))
-    );
-    const storageFailed = storageResults.some((result) => result.status === 'rejected');
-
-    if (wasActive) {
-      this.resetDocumentState();
-      this.selectedTabIndex.set(Math.max(0, Math.min(deletedGlobalIndex, this.allTabs().length - 1)));
-      const nextTab = this.allTabs()[this.selectedTabIndex()];
-      const nextDocumentId = nextTab?.documents.find((document) =>
-        this.documentStore.records().some((record) =>
-          record.tabId === nextTab.id && record.documentId === document.id &&
-          (record.status === 'uploaded' || record.status === 'saved')
-        )
-      )?.id ?? null;
-      const resolvedDocumentId = this.tabSelections()[nextTab?.id ?? ''] ?? nextDocumentId;
-      this.selectedDocumentId.set(resolvedDocumentId);
-      this.documentSelectionControl.setValue(resolvedDocumentId);
-      this.documentStore.select(nextTab?.id ?? '', resolvedDocumentId);
-      if (nextTab && resolvedDocumentId) {
-        void this.restoreDocumentFiles(resolvedDocumentId, nextTab.id);
-      }
-    } else if (activeGlobalIndex > deletedGlobalIndex) {
-      this.selectedTabIndex.set(activeGlobalIndex - 1);
-    }
-
-    this.saveMessage.set(storageFailed
-      ? 'The optional tab was removed, but some saved browser files could not be cleared.'
-      : 'The optional document tab and its saved data were deleted.');
-  }
-
-  private buildAdditionalTabs(ids: readonly string[]): readonly ConsolidatedDocumentTab[] {
-    return ids.map((id, index) => ({
-      id,
-      label: `Additional document ${index + 1} (optional)`,
-      documents: [...ADDITIONAL_DOCUMENT_OPTIONS]
-    }));
-  }
 
   categorySaved(tab: ConsolidatedDocumentTab): boolean {
     if (this.liveContext()) return this.liveCategories().some(item => item.id === tab.id && item.valid);
@@ -1003,23 +849,6 @@ export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
       this.saveMessage.set(
         'Files are selected, but browser storage could not keep a draft. They may be lost after refresh.'
       );
-    }
-  }
-
-  private async restoreSavedDocument(): Promise<void> {
-    const snapshotTabId = this.documentStore.selectedTabId();
-    const tabIndex = this.allTabs().findIndex((tab) => tab.id === snapshotTabId);
-    const resolvedTabIndex = tabIndex >= 0 ? tabIndex : 0;
-    const tab = this.allTabs()[resolvedTabIndex];
-    const preferredDocumentId = this.documentStore.selectedDocumentId();
-    const document = tab?.documents.find((option) => option.id === preferredDocumentId);
-
-    this.selectedTabIndex.set(resolvedTabIndex);
-    this.selectedDocumentId.set(document?.id ?? null);
-    this.documentSelectionControl.setValue(document?.id ?? null);
-    if (tab) this.tabSelections.update((selections) => ({ ...selections, [tab.id]: document?.id ?? null }));
-    if (tab && document) {
-      await this.restoreDocumentFiles(document.id, tab.id);
     }
   }
 
