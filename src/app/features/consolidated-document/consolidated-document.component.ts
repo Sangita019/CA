@@ -6,12 +6,14 @@ import {
   OnChanges,
   OnInit,
   SimpleChanges,
-  inject,
+  Inject,
+  Signal,
+  WritableSignal,
   input,
   output,
   signal
 } from '@angular/core';
-import { Subject, Subscription, combineLatest, distinctUntilChanged, map } from 'rxjs';
+import { Observable, Subject, Subscription, combineLatest, distinctUntilChanged, map } from 'rxjs';
 import { ActivatedRoute } from '@angular/router';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
@@ -29,7 +31,7 @@ import {
   ChangeDocumentDialogComponent,
   ChangeDocumentDialogData
 } from './change-document-dialog.component';
-import { DOCUMENT_OCR_GATEWAY } from './services/document-workflow-gateways';
+import { DOCUMENT_OCR_GATEWAY, type DocumentOcrGateway } from './services/document-workflow-gateways';
 import { DocumentFileStorageService } from './services/document-file-storage.service';
 import { ConsolidatedDocumentStore } from './store/consolidated-document.store';
 import { DocumentPreviewComponent } from './components/document-preview/document-preview.component';
@@ -111,22 +113,9 @@ const DEFAULT_TABS: readonly ConsolidatedDocumentTab[] = [
 })
 export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
   readonly tabs = input<readonly ConsolidatedDocumentTab[]>(DEFAULT_TABS);
-  private readonly tabService = inject(CustomerDetailsTabService);
-  private readonly tabContractService = inject(TabContractService);
-  private readonly activatedRoute = inject(ActivatedRoute);
-  private readonly routeLeadId$ = this.activatedRoute.paramMap.pipe(
-    map(params => params.get('leadId') ?? ''),
-    distinctUntilChanged()
-  );
-  readonly leadId = toSignal(this.routeLeadId$, { initialValue: '' });
-  private readonly workflowState = inject(WorkflowStateService);
-  private readonly workflowEditable = toSignal(
-    this.workflowState.workflowCurrentStep$.pipe(
-      map(step => step?.stepStatus?.isEditable === true),
-      distinctUntilChanged()
-    ),
-    { initialValue: false }
-  );
+  private readonly routeLeadId$: Observable<string>;
+  readonly leadId: Signal<string>;
+  private readonly workflowEditable: Signal<boolean>;
   readonly isStepEditable = input<boolean>();
   readonly effectiveStepEditable = computed(() =>
     this.workflowEditable() && this.isStepEditable() !== false
@@ -157,12 +146,11 @@ export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
   private contractSubscription?: Subscription;
   private readonly loadedContext = signal<{ readonly leadId: string; readonly isStepEditable: boolean } | null>(null);
   readonly liveSelectedId = signal<string | null>(null);
-  private readonly additionalTabsStorage = inject(AdditionalDocumentTabsStorage);
   readonly saved = output<void>();
   readonly ocrRequested = output<readonly UploadedDocumentFile[]>();
   readonly documentIdConfirmed = output<string>();
 
-  readonly additionalTabs = signal<readonly ConsolidatedDocumentTab[]>(this.buildAdditionalTabs(this.additionalTabsStorage.loadIds()));
+  readonly additionalTabs: WritableSignal<readonly ConsolidatedDocumentTab[]>;
   readonly tabSelections = signal<Readonly<Record<string, string | null>>>({});
   readonly allTabs = computed<readonly ConsolidatedDocumentTab[]>(() => this.liveContext()
     ? this.liveCategories().map(tab => ({
@@ -189,11 +177,6 @@ export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
   readonly documentIdControl = new FormControl('', { nonNullable: true });
   readonly documentSelectionControl = new FormControl<string | null>(null);
 
-  private readonly dialog = inject(MatDialog);
-  private readonly destroyRef = inject(DestroyRef);
-  private readonly ocrGateway = inject(DOCUMENT_OCR_GATEWAY);
-  private readonly fileStorage = inject(DocumentFileStorageService);
-  readonly documentStore = inject(ConsolidatedDocumentStore);
 
   readonly formFields = signal<IFormField[]>([]);
   readonly dataFlows = signal<IDataFlows | undefined>(undefined);
@@ -212,6 +195,36 @@ export class ConsolidatedDocumentComponent implements OnChanges, OnInit {
       !this.liveContractError() && !!this.rendererContext() &&
       this.formFields().some(field => field.isDisabled && !field.isReadOnly);
   });
+
+  constructor(
+    private readonly tabService: CustomerDetailsTabService,
+    private readonly tabContractService: TabContractService,
+    private readonly activatedRoute: ActivatedRoute,
+    private readonly workflowState: WorkflowStateService,
+    private readonly additionalTabsStorage: AdditionalDocumentTabsStorage,
+    private readonly dialog: MatDialog,
+    private readonly destroyRef: DestroyRef,
+    @Inject(DOCUMENT_OCR_GATEWAY)
+    private readonly ocrGateway: DocumentOcrGateway,
+    private readonly fileStorage: DocumentFileStorageService,
+    public readonly documentStore: ConsolidatedDocumentStore
+  ) {
+    this.routeLeadId$ = this.activatedRoute.paramMap.pipe(
+      map(params => params.get('leadId') ?? ''),
+      distinctUntilChanged()
+    );
+    this.leadId = toSignal(this.routeLeadId$, { initialValue: '' });
+    this.workflowEditable = toSignal(
+      this.workflowState.workflowCurrentStep$.pipe(
+        map(step => step?.stepStatus?.isEditable === true),
+        distinctUntilChanged()
+      ),
+      { initialValue: false }
+    );
+    this.additionalTabs = signal<readonly ConsolidatedDocumentTab[]>(
+      this.buildAdditionalTabs(this.additionalTabsStorage.loadIds())
+    );
+  }
 
   onEdit(): void {
     if (!this.canEditTab()) return;
